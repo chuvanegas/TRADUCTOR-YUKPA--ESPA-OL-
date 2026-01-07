@@ -1,0 +1,7 @@
+{
+  "name": "Yukpa Transcriptor y Traductor",
+  "description": "Una herramienta avanzada para la digitalización de manuscritos y traducción entre el idioma Yukpa y el Español, utilizando inteligencia artificial basada en el diccionario de Wilson Largo.",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}
