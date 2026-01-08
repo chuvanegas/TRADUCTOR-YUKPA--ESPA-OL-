@@ -1,50 +1,103 @@
-
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { Language, Dialect } from './types';
 import { yukpaService } from './services/geminiService';
 
+const loadMammoth = () => import('https://esm.sh/mammoth@1.6.0');
+
 const App: React.FC = () => {
-  // Translation State
+  const [isDarkMode, setIsDarkMode] = useState(false);
   const [inputText, setInputText] = useState('');
   const [outputText, setOutputText] = useState('');
   const [isTranslating, setIsTranslating] = useState(false);
+  const [progress, setProgress] = useState(0);
   const [sourceLang, setSourceLang] = useState<Language>(Language.Spanish);
   const [targetLang, setTargetLang] = useState<Language>(Language.Yukpa);
   const [selectedDialect, setSelectedDialect] = useState<Dialect>(Dialect.General);
-
-  // OCR/Digitalization State
   const [isDigitizing, setIsDigitizing] = useState(false);
   const [digitizedText, setDigitizedText] = useState<string>('');
   const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const outputRef = useRef<HTMLDivElement>(null);
+  const wordInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [isCameraActive, setIsCameraActive] = useState(false);
 
-  const handleTranslate = async (textToTranslate: string = inputText, sLang: Language = sourceLang, tLang: Language = targetLang) => {
-    if (!textToTranslate.trim()) return;
+  useEffect(() => {
+    if (outputRef.current) {
+      outputRef.current.scrollTop = outputRef.current.scrollHeight;
+    }
+  }, [outputText]);
+
+  const handleTranslate = async (textToTranslate: string = inputText) => {
+    if (!textToTranslate.trim() || isTranslating) return;
     setIsTranslating(true);
+    setProgress(5);
+    setErrorMsg(null);
+    setOutputText('');
+    
     try {
-      const result = await yukpaService.translateText(
-        textToTranslate,
-        sLang,
-        tLang,
-        selectedDialect
-      );
-      setOutputText(result);
-    } catch (error) {
+      const stream = yukpaService.translateTextStream(textToTranslate, sourceLang, targetLang, selectedDialect);
+      let fullText = "";
+      const estimatedLength = textToTranslate.length * 0.9;
+      
+      for await (const token of stream) {
+        fullText += token;
+        setOutputText(fullText);
+        // Cálculo de progreso estimado: llega hasta 95% basado en la longitud procesada
+        const currentProgress = Math.min(95, 5 + (fullText.length / estimatedLength) * 90);
+        setProgress(currentProgress);
+      }
+      setProgress(100);
+      // Pequeño retardo para que el usuario vea el 100%
+      setTimeout(() => setProgress(0), 1000);
+    } catch (error: any) {
       console.error(error);
-      alert("Hubo un error al traducir.");
+      setErrorMsg("Error de comunicación con el Motor Wilson Largo v25.5.");
+      setProgress(0);
     } finally {
       setIsTranslating(false);
     }
   };
 
+  const handleWordUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const mammoth = await loadMammoth();
+      const arrayBuffer = await file.arrayBuffer();
+      const result = await mammoth.extractRawText({ arrayBuffer });
+      if (result.value) setInputText(result.value);
+    } catch (err) {
+      setErrorMsg("Error al leer el archivo Word.");
+    } finally {
+      if (wordInputRef.current) wordInputRef.current.value = '';
+    }
+  };
+
   const handleSwapLanguages = () => {
-    setSourceLang(prev => prev === Language.Spanish ? Language.Yukpa : Language.Spanish);
-    setTargetLang(prev => prev === Language.Yukpa ? Language.Spanish : Language.Yukpa);
+    const s = sourceLang;
+    const t = targetLang;
+    setSourceLang(t);
+    setTargetLang(s);
+    const inputCopy = inputText;
     setInputText(outputText);
-    setOutputText(inputText);
+    setOutputText(inputCopy);
+    setErrorMsg(null);
+  };
+
+  const processImageOCR = async (base64: string) => {
+    setIsDigitizing(true);
+    setErrorMsg(null);
+    try {
+      const text = await yukpaService.digitizeImage(base64);
+      setDigitizedText(text);
+    } catch (error) {
+      setErrorMsg("Error en el procesado del texto manuscrito.");
+    } finally {
+      setIsDigitizing(false);
+    }
   };
 
   const startCamera = async () => {
@@ -54,9 +107,7 @@ const App: React.FC = () => {
         videoRef.current.srcObject = stream;
         setIsCameraActive(true);
       }
-    } catch (err) {
-      alert("No se pudo acceder a la cámara.");
-    }
+    } catch (err) { setErrorMsg("Sin permiso para la cámara."); }
   };
 
   const capturePhoto = () => {
@@ -64,255 +115,193 @@ const App: React.FC = () => {
       const canvas = document.createElement('canvas');
       canvas.width = videoRef.current.videoWidth;
       canvas.height = videoRef.current.videoHeight;
-      const ctx = canvas.getContext('2d');
-      ctx?.drawImage(videoRef.current, 0, 0);
+      canvas.getContext('2d')?.drawImage(videoRef.current, 0, 0);
       const dataUrl = canvas.toDataURL('image/jpeg');
       setImagePreview(dataUrl);
-      processImage(dataUrl.split(',')[1]);
+      processImageOCR(dataUrl.split(',')[1]);
       stopCamera();
     }
   };
 
   const stopCamera = () => {
-    const stream = videoRef.current?.srcObject as MediaStream;
-    stream?.getTracks().forEach(track => track.stop());
+    (videoRef.current?.srcObject as MediaStream)?.getTracks().forEach(track => track.stop());
     setIsCameraActive(false);
   };
 
-  const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const result = reader.result as string;
-      setImagePreview(result);
-      processImage(result.split(',')[1]);
-    };
-    reader.readAsDataURL(file);
-  };
-
-  const processImage = async (base64: string) => {
-    setIsDigitizing(true);
-    setDigitizedText('');
-    try {
-      const text = await yukpaService.digitizeImage(base64);
-      setDigitizedText(text);
-    } catch (error) {
-      console.error(error);
-      alert("No se pudo procesar la imagen.");
-    } finally {
-      setIsDigitizing(false);
-    }
-  };
-
-  const sendToTranslator = (sLang: Language, tLang: Language) => {
-    setInputText(digitizedText);
-    setSourceLang(sLang);
-    setTargetLang(tLang);
-    handleTranslate(digitizedText, sLang, tLang);
-  };
-
   return (
-    <div className="min-h-screen yukpa-pattern pb-20 selection:bg-orange-200">
-      {/* Header - Limpio y directo */}
-      <header className="bg-[#e67e22] text-white py-6 px-6 shadow-xl sticky top-0 z-50">
-        <div className="max-w-6xl mx-auto flex items-center gap-4">
-          <div className="bg-white p-2 rounded-xl shadow-lg">
-            <svg className="w-8 h-8 text-[#e67e22]" fill="currentColor" viewBox="0 0 24 24">
-              <path d="M12.87 15.07l-2.54-2.51.03-.03c1.74-1.94 2.98-4.17 3.71-6.53H17V4h-7V2H8v2H1v1.99h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11.76-2.04zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2l-4.5-12zm-2.62 7l1.62-4.33L19.12 17h-3.24z"/>
-            </svg>
+    <div className={`min-h-screen ${isDarkMode ? 'bg-slate-950 text-white' : 'bg-[#fdfcfb] text-slate-900'} transition-all duration-500`}>
+      <nav className={`sticky top-0 z-50 py-4 px-10 border-b flex justify-between items-center ${isDarkMode ? 'bg-slate-900/95 border-slate-800' : 'bg-white/95 border-orange-100'} backdrop-blur-xl`}>
+        <div className="flex items-center gap-5">
+          <div className="bg-orange-600 p-2.5 rounded-2xl text-white shadow-2xl shadow-orange-600/30">
+            <svg className="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M3 5h12M9 3v2m1.048 9.5A18.022 18.022 0 016.412 9m6.088 9h7M11 21l5-10 5 10"/></svg>
           </div>
-          <div>
-            <h1 className="text-2xl font-black tracking-tight leading-none">Yukpa Digital</h1>
-            <p className="text-[10px] font-bold opacity-90 uppercase tracking-widest mt-1">Transcriptor y Traductor Inteligente</p>
+          <h1 className="text-2xl font-black uppercase tracking-tighter italic">Yukpa <span className="text-orange-600">Digital</span> <span className="text-[8px] border px-1 rounded ml-1">v25.5</span></h1>
+        </div>
+        <div className="flex gap-4">
+          <button onClick={() => setIsDarkMode(!isDarkMode)} className="p-3.5 bg-slate-100 dark:bg-slate-800 rounded-2xl hover:bg-orange-600 hover:text-white transition-all">{isDarkMode ? '☀️' : '🌙'}</button>
+        </div>
+      </nav>
+
+      <main className="max-w-7xl mx-auto px-10 py-12 space-y-20">
+        {errorMsg && (
+          <div className="bg-red-600 text-white p-8 rounded-3xl flex justify-between items-center text-xs font-black uppercase shadow-2xl">
+            <span>{errorMsg}</span>
+            <button onClick={() => setErrorMsg(null)} className="font-bold text-2xl">✕</button>
+          </div>
+        )}
+
+        <div className={`rounded-[4.5rem] border overflow-hidden shadow-2xl transition-all ${isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-orange-100'}`}>
+          <div className="p-10 border-b border-orange-50 bg-orange-50/10 flex flex-col gap-6">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-6">
+                <span className="px-10 py-3.5 bg-orange-600 text-white rounded-3xl text-xs font-black uppercase tracking-widest">{sourceLang === Language.Spanish ? 'Español' : 'Yukpa'}</span>
+                <button onClick={handleSwapLanguages} className="p-4 border border-orange-100 rounded-full bg-white text-orange-600 shadow-xl hover:rotate-180 transition-all duration-700">⇄</button>
+                <span className="px-10 py-3.5 bg-orange-600 text-white rounded-3xl text-xs font-black uppercase tracking-widest">{targetLang === Language.Yukpa ? 'Yukpa' : 'Español'}</span>
+              </div>
+              <div className="hidden md:flex items-center gap-4 bg-white/50 dark:bg-black/20 p-2 rounded-2xl px-6">
+                <span className="text-[10px] font-black uppercase text-slate-400">Motor Pro v25.5</span>
+                <select className="bg-transparent text-[10px] font-black uppercase text-orange-600 outline-none cursor-pointer" value={selectedDialect} onChange={(e) => setSelectedDialect(e.target.value as Dialect)}>{Object.values(Dialect).map(d => <option key={d} value={d}>{d}</option>)}</select>
+              </div>
+            </div>
+            
+            {/* BARRA DE PROGRESO */}
+            {isTranslating && (
+              <div className="w-full bg-slate-200 dark:bg-slate-800 h-2 rounded-full overflow-hidden relative shadow-inner">
+                <div 
+                  className="h-full bg-gradient-to-r from-orange-400 to-orange-600 transition-all duration-300 ease-out" 
+                  style={{ width: `${progress}%` }}
+                >
+                  <div className="absolute inset-0 bg-white/20 animate-pulse"></div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="grid md:grid-cols-2 min-h-[45rem]">
+            <div className="p-16 border-b md:border-b-0 md:border-r border-orange-50 flex flex-col group">
+              <textarea value={inputText} onChange={(e) => setInputText(e.target.value)} className="w-full flex-1 text-2xl font-medium bg-transparent outline-none resize-none placeholder-slate-200 leading-relaxed scrollbar-hide" placeholder="Escribe o pega texto aquí..."/>
+              <div className="mt-10 flex justify-between items-center">
+                <button onClick={() => wordInputRef.current?.click()} className="flex items-center gap-2 px-5 py-3 bg-slate-100 dark:bg-slate-800 rounded-2xl text-[9px] font-black uppercase tracking-widest hover:bg-blue-600 hover:text-white transition-all">
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M12 10v6m3-3H9m12 0a9 9 0 11-18 0 9 9 0 0118 0z"/></svg> Cargar .DOCX
+                </button>
+                <input type="file" ref={wordInputRef} className="hidden" accept=".docx" onChange={handleWordUpload} />
+                <div className="bg-slate-950 text-white px-6 py-3 rounded-2xl flex items-center gap-4">
+                  <span className="text-[11px] font-black uppercase tracking-widest text-orange-500">{inputText.length}</span>
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Caracteres</span>
+                </div>
+              </div>
+            </div>
+            <div ref={outputRef} className={`p-16 overflow-y-auto relative ${isDarkMode ? 'bg-slate-800/30' : 'bg-orange-50/5'}`}>
+              <div className="text-2xl font-bold leading-relaxed whitespace-pre-wrap italic text-orange-600/90">
+                {isTranslating && !outputText && (
+                  <div className="flex flex-col items-center justify-center h-full gap-12 opacity-50">
+                    <div className="w-24 h-24 border-[10px] border-orange-600 border-t-transparent rounded-full animate-spin"></div>
+                    <p className="text-[12px] font-black uppercase tracking-[1em] text-orange-600 animate-pulse">Procesando v25.5...</p>
+                  </div>
+                )}
+                {outputText}
+                {!outputText && !isTranslating && <span className="opacity-5 font-normal text-6xl block mt-20 select-none uppercase tracking-tighter">Motor Wilson Largo</span>}
+              </div>
+              {outputText && (
+                <div className="sticky bottom-0 flex flex-col gap-4 bg-white/50 backdrop-blur p-4 rounded-3xl mt-10">
+                   <div className="flex justify-between items-center">
+                    <span className="text-[11px] font-black uppercase text-orange-600 tracking-widest">{outputText.length} CARACTERES RESULTANTES</span>
+                    <button onClick={() => navigator.clipboard.writeText(outputText)} className="p-5 bg-slate-950 text-white rounded-[2.5rem] text-[9px] font-black uppercase tracking-[0.2em] hover:bg-orange-600 transition-all shadow-xl">Copiar Resultado</button>
+                   </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="p-12 border-t border-orange-50 flex flex-col lg:flex-row justify-between items-center gap-10">
+            <div className="flex items-center gap-8 px-12 py-5 bg-green-600/5 rounded-3xl border border-green-600/10">
+              <div className="w-4 h-4 bg-green-600 rounded-full animate-pulse shadow-[0_0_25px_green]"></div>
+              <div>
+                <p className="text-[11px] font-black uppercase text-green-600 tracking-widest">Motor Wilson Largo v25.5</p>
+                <p className="text-[8px] font-bold text-slate-400 uppercase tracking-tighter">Hi-Fidelity Mirror Expansion</p>
+              </div>
+            </div>
+            <div className="flex gap-6 w-full lg:w-auto">
+              <button onClick={() => { setInputText(''); setOutputText(''); setProgress(0); }} className="px-16 py-8 text-[12px] font-black uppercase text-slate-400 hover:text-red-500 transition-colors tracking-widest">Limpiar</button>
+              <button onClick={() => handleTranslate()} disabled={isTranslating || !inputText} className="flex-1 lg:flex-none px-32 py-8 bg-orange-600 text-white rounded-[3.5rem] font-black text-base uppercase shadow-[0_20px_40px_-15px_rgba(230,126,34,0.6)] hover:-translate-y-2 active:translate-y-0 transition-all disabled:opacity-30">Traducir Ahora</button>
+            </div>
           </div>
         </div>
-      </header>
 
-      <main className="max-w-6xl mx-auto px-4 mt-8 grid gap-6">
-        
-        {/* Section: Traductor Principal */}
-        <section className="bg-white rounded-3xl shadow-xl overflow-hidden border border-orange-200">
-          <div className="bg-orange-50/50 border-b border-orange-100 p-4 flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-4 flex-1 min-w-[300px]">
-              <div className="flex flex-col">
-                <span className="text-[9px] font-black text-orange-400 uppercase tracking-tighter mb-0.5">Desde</span>
-                <div className="bg-white border border-orange-200 px-4 py-1.5 rounded-lg font-bold text-gray-900 text-sm shadow-sm">
-                  {sourceLang === Language.Spanish ? 'Español' : 'Yukpa'}
-                </div>
+        <div className={`rounded-[5.5rem] p-16 lg:p-24 border ${isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-orange-100 shadow-2xl'}`}>
+          <div className="grid xl:grid-cols-2 gap-24">
+            <div className="space-y-14">
+              <div>
+                <h2 className="text-6xl font-black uppercase italic tracking-tighter mb-4 text-orange-600">Escáner <span className={isDarkMode ? 'text-white' : 'text-slate-900'}>Digital</span></h2>
+                <p className="text-sm font-bold text-slate-400 uppercase tracking-[0.5em] ml-2">Análisis Estructural Wilson Largo</p>
               </div>
-
-              <button 
-                onClick={handleSwapLanguages}
-                className="mt-2 p-2 hover:bg-orange-100 rounded-full transition-all text-orange-600 active:scale-90 bg-white shadow-sm border border-orange-50"
-              >
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
-                </svg>
-              </button>
-
-              <div className="flex flex-col">
-                <span className="text-[9px] font-black text-orange-400 uppercase tracking-tighter mb-0.5">Hacia</span>
-                <div className="bg-white border border-orange-200 px-4 py-1.5 rounded-lg font-bold text-gray-900 text-sm shadow-sm">
-                  {targetLang === Language.Yukpa ? 'Yukpa' : 'Español'}
-                </div>
-              </div>
-            </div>
-            
-            <div className="flex flex-col">
-              <span className="text-[9px] text-orange-400 font-black uppercase tracking-tighter mb-0.5">Variante</span>
-              <select 
-                className="text-xs bg-white border border-orange-200 rounded-lg px-3 py-1.5 outline-none font-bold text-gray-800 shadow-sm"
-                value={selectedDialect}
-                onChange={(e) => setSelectedDialect(e.target.value as Dialect)}
-              >
-                {Object.values(Dialect).map(d => <option key={d} value={d}>{d}</option>)}
-              </select>
-            </div>
-          </div>
-
-          <div className="grid md:grid-cols-2">
-            {/* Input - ALTO CONTRASTE */}
-            <div className="p-6 bg-white border-b md:border-b-0 md:border-r border-orange-50 group relative">
-              <textarea
-                className="w-full h-48 text-2xl resize-none outline-none placeholder-gray-300 font-semibold text-black leading-snug scrollbar-hide bg-white"
-                placeholder="Escribe aquí..."
-                value={inputText}
-                onChange={(e) => setInputText(e.target.value)}
-              />
-              {inputText && (
-                <button 
-                  onClick={() => setInputText('')}
-                  className="absolute top-2 right-2 p-1 text-gray-200 hover:text-red-500 transition-colors"
-                >
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"/></svg>
-                </button>
-              )}
-            </div>
-            
-            {/* Output - ALTO CONTRASTE */}
-            <div className="p-6 bg-orange-50/20 relative min-h-[12rem]">
-              <div className="w-full h-full text-2xl text-black break-words whitespace-pre-wrap font-bold leading-snug">
-                {isTranslating ? (
-                  <div className="flex items-center gap-3 py-4 text-orange-600">
-                    <div className="h-6 w-6 border-4 border-orange-100 border-t-orange-600 rounded-full animate-spin"></div>
-                    <span className="text-sm font-black animate-pulse uppercase">Traduciendo...</span>
-                  </div>
-                ) : (
-                  outputText || <span className="text-gray-300 italic font-medium">Resultado</span>
-                )}
-              </div>
-              {outputText && !isTranslating && (
-                <button 
-                  onClick={() => {
-                    navigator.clipboard.writeText(outputText);
-                    alert("Copiado");
-                  }}
-                  className="absolute bottom-4 right-4 p-2 bg-white text-orange-600 rounded-lg shadow-md border border-orange-100 active:scale-95"
-                  title="Copiar"
-                >
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="p-4 bg-white border-t border-orange-50 flex justify-end">
-            <button 
-              onClick={() => handleTranslate()}
-              disabled={isTranslating || !inputText}
-              className="bg-[#e67e22] hover:bg-[#d35400] text-white px-10 py-3 rounded-xl font-black shadow-lg disabled:opacity-50 transition-all transform active:scale-95 uppercase tracking-tighter"
-            >
-              Traducir
-            </button>
-          </div>
-        </section>
-
-        {/* Section: OCR */}
-        <section className="bg-white rounded-3xl shadow-xl p-6 border border-orange-100">
-          <div className="flex items-center gap-3 mb-6">
-            <div className="p-2 bg-orange-600 rounded-lg text-white">
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-            </div>
-            <h2 className="text-xl font-black text-gray-800 tracking-tight uppercase">Digitalizador de Texto</h2>
-          </div>
-
-          <div className="grid lg:grid-cols-2 gap-8">
-            <div className="space-y-4">
+              
               {!isCameraActive ? (
-                <div className="flex flex-col gap-4">
-                  <div 
-                    onClick={() => fileInputRef.current?.click()}
-                    className="relative group cursor-pointer border-2 border-dashed border-orange-200 hover:border-orange-500 rounded-2xl p-8 transition-all bg-orange-50/10 hover:bg-orange-50/30 text-center"
-                  >
-                    <input type="file" ref={fileInputRef} className="hidden" accept="image/*" onChange={handleFileUpload} />
-                    <div className="mb-2 inline-flex p-4 bg-white shadow-md text-orange-600 rounded-xl group-hover:scale-105 transition-transform">
-                      <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
+                <div onClick={() => fileInputRef.current?.click()} className="group border-[6px] border-dotted rounded-[5rem] p-32 text-center cursor-pointer hover:border-orange-500 transition-all bg-slate-50 dark:bg-slate-950/50 relative overflow-hidden shadow-inner">
+                  <input type="file" ref={fileInputRef} className="hidden" accept="image/*" onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) {
+                      const reader = new FileReader();
+                      reader.onload = () => { setImagePreview(reader.result as string); processImageOCR((reader.result as string).split(',')[1]); };
+                      reader.readAsDataURL(file);
+                    }
+                  }} />
+                  {imagePreview ? (
+                    <img src={imagePreview} className="max-h-[30rem] mx-auto rounded-[3rem] shadow-2xl border-[15px] border-white dark:border-slate-800 rotate-1" alt="Preview" />
+                  ) : (
+                    <div className="opacity-20 flex flex-col items-center gap-14 group-hover:opacity-60 transition-opacity">
+                      <div className="text-[12rem] animate-bounce">📱</div>
+                      <p className="text-[18px] font-black uppercase tracking-[1em]">Cargar Manuscrito</p>
                     </div>
-                    <p className="text-sm font-black text-gray-800 uppercase">Subir Foto</p>
-                  </div>
-                  <button 
-                    onClick={startCamera}
-                    className="flex items-center justify-center gap-3 w-full py-4 bg-gray-900 hover:bg-black text-white rounded-xl font-black transition-all shadow-lg uppercase text-xs tracking-widest"
-                  >
-                    Usar Cámara
-                  </button>
+                  )}
                 </div>
               ) : (
-                <div className="relative rounded-2xl overflow-hidden bg-black shadow-lg aspect-video">
+                <div className="relative rounded-[5rem] overflow-hidden aspect-video bg-black shadow-2xl border-[10px] border-orange-600/30">
                   <video ref={videoRef} autoPlay playsInline className="w-full h-full object-cover" />
-                  <div className="absolute bottom-4 left-0 right-0 flex justify-center gap-4">
-                    <button onClick={stopCamera} className="p-3 bg-red-600 text-white rounded-full shadow-lg hover:bg-red-700 transition-all"><svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
-                    <button onClick={capturePhoto} className="p-4 bg-white text-orange-600 rounded-full shadow-lg active:scale-95 transition-all"><div className="w-6 h-6 bg-orange-600 rounded-full shadow-inner"></div></button>
+                  <div className="absolute bottom-14 inset-x-0 flex justify-center gap-10">
+                    <button onClick={stopCamera} className="p-8 bg-white/20 backdrop-blur-3xl text-white rounded-full hover:bg-red-600 transition-all">✕</button>
+                    <button onClick={capturePhoto} className="px-24 py-8 bg-orange-600 text-white rounded-[3rem] font-black text-sm uppercase shadow-2xl hover:scale-105 transition-transform">Digitalizar Ahora</button>
                   </div>
                 </div>
               )}
-
-              {imagePreview && !isCameraActive && (
-                <div className="relative rounded-xl overflow-hidden border-2 border-orange-100 shadow-lg">
-                  <img src={imagePreview} alt="Captura" className="w-full h-32 object-cover" />
-                  <button onClick={() => setImagePreview(null)} className="absolute top-2 right-2 bg-black/50 text-white p-1 rounded-full hover:bg-black transition-colors"><svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
-                </div>
-              )}
+              <button onClick={isCameraActive ? stopCamera : startCamera} className="w-full py-9 rounded-[3rem] font-black text-sm uppercase bg-slate-950 text-white shadow-2xl hover:bg-orange-700 transition-all tracking-[0.2em]">
+                {isCameraActive ? 'Desactivar Lente' : 'Iniciar Escáner en Vivo'}
+              </button>
             </div>
 
-            <div className="flex flex-col h-full bg-gray-50/50 rounded-2xl border border-gray-100 p-5 shadow-inner">
-                <div className="flex items-center justify-between mb-4">
-                  <h3 className="text-[10px] font-black uppercase tracking-widest text-orange-600">Texto Reconocido</h3>
-                  {isDigitizing && <span className="text-[10px] font-bold text-orange-500 animate-pulse">PROCESANDO...</span>}
+            <div className="flex flex-col gap-12">
+              <div className="flex justify-between items-center px-10">
+                <span className="text-xl font-black uppercase text-orange-600 tracking-widest italic">Texto Extraído</span>
+                <div className="flex gap-2">
+                  {[1,2,3].map(i => <div key={i} className="w-2 h-2 bg-green-500 rounded-full animate-ping"></div>)}
                 </div>
-                
-                <textarea
-                  className={`flex-1 w-full bg-transparent resize-none outline-none font-bold text-xl text-black leading-tight placeholder-gray-300 transition-opacity ${isDigitizing ? 'opacity-30' : 'opacity-100'}`}
-                  placeholder="Aquí aparecerá el texto..."
-                  value={digitizedText}
-                  onChange={(e) => setDigitizedText(e.target.value)}
-                  disabled={isDigitizing}
-                />
-
-                {digitizedText && !isDigitizing && (
-                  <div className="mt-4 pt-4 border-t border-gray-200 grid grid-cols-2 gap-2">
-                    <button 
-                      onClick={() => sendToTranslator(Language.Spanish, Language.Yukpa)}
-                      className="py-3 bg-orange-600 text-white rounded-xl font-black hover:bg-orange-700 transition-all text-[10px] uppercase tracking-wider"
-                    >
-                      A Yukpa
-                    </button>
-                    <button 
-                      onClick={() => sendToTranslator(Language.Yukpa, Language.Spanish)}
-                      className="py-3 bg-gray-900 text-white rounded-xl font-black hover:bg-black transition-all text-[10px] uppercase tracking-wider"
-                    >
-                      A Español
-                    </button>
+              </div>
+              <div className={`flex-1 rounded-[5.5rem] p-24 flex flex-col border transition-all ${isDarkMode ? 'bg-slate-950/50 border-slate-800' : 'bg-orange-50/5 border-orange-100 shadow-inner'}`}>
+                {isDigitizing ? (
+                  <div className="flex-1 flex flex-col items-center justify-center h-full gap-14 opacity-30">
+                    <div className="w-32 h-32 border-[8px] border-orange-600 border-t-transparent rounded-full animate-spin"></div>
+                    <p className="text-[16px] font-black uppercase tracking-[0.8em]">Analizando Mapas Wilson Largo...</p>
                   </div>
+                ) : (
+                  <>
+                    <textarea value={digitizedText} onChange={(e) => setDigitizedText(e.target.value)} className="flex-1 bg-transparent outline-none text-4xl font-medium leading-relaxed resize-none min-h-[30rem]" placeholder="El resultado de la digitalización aparecerá aquí..."/>
+                    {digitizedText && (
+                      <div className="grid grid-cols-2 gap-8 mt-16">
+                        <button onClick={() => { setInputText(digitizedText); setSourceLang(Language.Yukpa); setTargetLang(Language.Spanish); handleTranslate(digitizedText); }} className="py-9 bg-orange-600 text-white rounded-[3.5rem] text-xs font-black uppercase shadow-2xl hover:-translate-y-1 transition-all">Traducir a Español</button>
+                        <button onClick={() => { setInputText(digitizedText); setSourceLang(Language.Spanish); setTargetLang(Language.Yukpa); handleTranslate(digitizedText); }} className="py-9 bg-slate-950 text-white rounded-[3.5rem] text-xs font-black uppercase shadow-2xl hover:-translate-y-1 transition-all">Traducir a Yukpa</button>
+                      </div>
+                    )}
+                  </>
                 )}
+              </div>
             </div>
           </div>
-        </section>
+        </div>
       </main>
 
-      <footer className="max-w-6xl mx-auto px-6 mt-12 text-center text-[10px] font-black text-gray-400 uppercase tracking-[0.3em]">
-        © {new Date().getFullYear()} Yukpa Parei • Preservación Lingüística
+      <footer className="py-40 text-center opacity-30 hover:opacity-100 transition-opacity border-t border-orange-50/10 mt-20">
+        <p className="font-black uppercase text-[14px] tracking-[1.5em] mb-8">Yukpa Digital v25.5 Hiper-Fidelity Pro</p>
+        <p className="text-[11px] font-bold text-slate-400">CIENCIA LINGÜÍSTICA BASADA EN WILSON LARGO © 2019-2025 | PERIJA - CESAR</p>
       </footer>
     </div>
   );

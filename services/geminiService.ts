@@ -1,45 +1,62 @@
-
 import { GoogleGenAI } from "@google/genai";
 import { YUKPA_SYSTEM_INSTRUCTION, YUKPA_PROMPTS } from "../constants";
 import { Language, Dialect } from "../types";
 
 export class YukpaService {
-  private ai: any;
+  async *translateTextStream(text: string, from: Language, to: Language, dialect: Dialect): AsyncGenerator<string> {
+    try {
+      const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+      
+      const responseStream = await ai.models.generateContentStream({
+        model: 'gemini-3-pro-preview',
+        contents: YUKPA_PROMPTS.translate(text, from, to, dialect),
+        config: {
+          systemInstruction: YUKPA_SYSTEM_INSTRUCTION,
+          temperature: 0.1, // Un poco de temperatura ayuda a la fluidez sin perder precisión
+          topP: 1,
+          maxOutputTokens: 8192, // Aumentado para soportar textos muy largos
+        },
+      });
 
-  constructor() {
-    this.ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
-  }
+      if (!responseStream) {
+        throw new Error("No se pudo iniciar el stream del motor.");
+      }
 
-  async translateText(text: string, from: Language, to: Language, dialect: Dialect): Promise<string> {
-    const response = await this.ai.models.generateContent({
-      model: 'gemini-3-flash-preview',
-      contents: YUKPA_PROMPTS.translate(text, from, to, dialect),
-      config: {
-        systemInstruction: YUKPA_SYSTEM_INSTRUCTION,
-        temperature: 0.2,
-      },
-    });
-
-    return response.text?.trim() || "Error en la traducción.";
+      for await (const chunk of responseStream) {
+        if (chunk.text) {
+          yield chunk.text;
+        }
+      }
+    } catch (error) {
+      console.error("Error crítico en YukpaService:", error);
+      throw error;
+    }
   }
 
   async digitizeImage(base64Image: string): Promise<string> {
-    const imagePart = {
-      inlineData: {
-        mimeType: 'image/jpeg',
-        data: base64Image,
-      },
-    };
+    try {
+      const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+      const imagePart = {
+        inlineData: {
+          mimeType: 'image/jpeg',
+          data: base64Image,
+        },
+      };
 
-    const response = await this.ai.models.generateContent({
-      model: 'gemini-3-flash-preview',
-      contents: { parts: [imagePart, { text: YUKPA_PROMPTS.digitize }] },
-      config: {
-        systemInstruction: YUKPA_SYSTEM_INSTRUCTION,
-      },
-    });
+      const response = await ai.models.generateContent({
+        model: 'gemini-3-pro-preview',
+        contents: { parts: [imagePart, { text: YUKPA_PROMPTS.digitize }] },
+        config: {
+          systemInstruction: YUKPA_SYSTEM_INSTRUCTION,
+          temperature: 0,
+        },
+      });
 
-    return response.text?.trim() || "";
+      return response.text?.trim() || "";
+    } catch (error) {
+      console.error("Error en digitización:", error);
+      throw error;
+    }
   }
 }
 
