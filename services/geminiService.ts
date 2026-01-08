@@ -5,7 +5,7 @@ import { Language, Dialect } from "../types";
 export class YukpaService {
   async *translateTextStream(text: string, from: Language, to: Language, dialect: Dialect): AsyncGenerator<string> {
     try {
-      // Instancia fresca para asegurar que capturamos la clave API más reciente (necesario para modelos Pro)
+      // Re-instanciar para capturar la clave de API actual del entorno
       const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
       
       const responseStream = await ai.models.generateContentStream({
@@ -13,14 +13,14 @@ export class YukpaService {
         contents: YUKPA_PROMPTS.translate(text, from, to, dialect),
         config: {
           systemInstruction: YUKPA_SYSTEM_INSTRUCTION,
-          temperature: 0.3,
-          topP: 1,
+          temperature: 0.1,
+          topP: 0.95,
           maxOutputTokens: 8192,
         },
       });
 
       if (!responseStream) {
-        throw new Error("No se pudo iniciar el stream del motor.");
+        throw new Error("No se pudo iniciar el flujo de datos.");
       }
 
       for await (const chunk of responseStream) {
