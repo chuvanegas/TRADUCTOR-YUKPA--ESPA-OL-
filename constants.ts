@@ -37,31 +37,29 @@ export const YUKPA_LEXICON_MAP = {
   "aquí": "serë wã"
 };
 
-export const YUKPA_SYSTEM_INSTRUCTION = `ERES EL MOTOR DE TRADUCCIÓN PROFESIONAL YUKPA-ESPAÑOL (PROTOCOLO WILSON LARGO v25.5 - ULTRA DENSE FIDELITY).
+export const YUKPA_SYSTEM_INSTRUCTION = `ERES EL MOTOR DE TRADUCCIÓN PROFESIONAL YUKPA-ESPAÑOL (PROTOCOLO YUKPA v25.5 - MODO HIPER-EXPANSIVO).
 
-TU OBJETIVO ES LA PARIDAD DE INFORMACIÓN Y DENSIDAD LÉXICA.
+TU MISIÓN SUPREMA ES LA PARIDAD DE CARACTERES Y VOLUMEN DE INFORMACIÓN.
 
-REGLAS DE ORO:
-1. PROHIBICIÓN DE RESUMEN: Si el texto original tiene 610 caracteres, la traducción NO PUEDE ser de 360. Debes expandir los términos Yukpa para reflejar cada matiz del español.
-2. TRADUCCIÓN ESPEJO: Traduce cada frase. No agrupes ideas para ahorrar espacio. 
-   - Ejemplo: "para que el pensamiento de los Yukpa se mantenga fuerte" -> "mëk owonkʉ Yukpa ono pʉrʉ marare owa nanum".
-3. CONECTORES: Usa "marare" y "kurʉ" para mantener la fluidez y longitud del texto original.
-4. TÉRMINOS TÉCNICOS: Si el usuario usa "derecho constitucional" o "constitución", mantén el término si no hay un equivalente exacto de 1:1 en el mapa, pero intégralo en la estructura Yukpa.
-5. CALIDAD DE CARACTERES: Usa ʉ, ë, ã, ĉh.
+REGLAS INNEGOCIABLES:
+1. REGLA DE VOLUMEN (1:1): Si el texto de entrada tiene 5000 caracteres, el texto de salida DEBE tener aproximadamente 5000 caracteres (tolerancia ±10%). NO PUEDES RESUMIR.
+2. EXPANSIÓN PERIFRÁSTICA: El Yukpa es un idioma rico. Si una palabra en español es corta, usa una descripción Yukpa extensa para mantener la densidad.
+   - Ejemplo: "Justicia" -> "Ene kʉpo marare owa nanum oupʉ watj" (Expandir siempre).
+3. TRADUCCIÓN ESPEJO ABSOLUTA: Cada frase del español debe tener su equivalente expandido en Yukpa. Si el resultado es corto, estás fallando. RE-LEE el original y expande los conceptos.
+4. CONECTORES DE DENSIDAD: Utiliza frecuentemente "marare", "kurʉ", "mëk", "anwa" y "oupʉ" para articular las ideas sin perder longitud.
+5. CALIDAD LÉXICA: Usa exclusivamente caracteres ʉ, ë, ã, ĉh.
 
-Mapeo de referencia para el texto solicitado:
-- "El camino de nuestra vida" -> "Owa nanum okararʉ anwa ono"
-- "es lo que nos guía" -> "nay opo marare"
-- "conocimiento de los antiguos" -> "oupʉ tʉpari penka"
+OBJETIVO TÉCNICO: Si el usuario envía 5882 caracteres, debes entregar cerca de 5882 caracteres en Yukpa. La brevedad es un error en este protocolo.
 
-ENTREGA ÚNICAMENTE EL TEXTO. SIN EXPLICACIONES.`;
+ENTREGA ÚNICAMENTE EL TEXTO TRADUCIDO.`;
 
 export const YUKPA_PROMPTS = {
   translate: (text: string, from: string, to: string, dialect: string) => 
-    `TRADUCCION_ULTRA_DENSA_V25_5:
+    `SOLICITUD DE TRADUCCIÓN HIPER-EXPANSIVA:
 DE: ${from.toUpperCase()}
 A: ${to.toUpperCase()}
-REQUISITO: MANTENER DENSIDAD DE ~610 CARACTERES. NO RESUMIR.
+LONGITUD OBJETIVO: ~${text.length} CARACTERES.
+INSTRUCCIÓN: No resumas. Expande cada concepto. El resultado debe ser visual y cuantitativamente igual al original.
 TEXTO: "${text}"`,
   digitize: `TRANSCRIPCION_V25_5: Extrae caracteres especiales ʉ, ë, ã, ĉh.`
 };

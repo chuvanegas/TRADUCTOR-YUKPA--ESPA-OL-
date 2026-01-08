@@ -17,6 +17,7 @@ const App: React.FC = () => {
   const [digitizedText, setDigitizedText] = useState<string>('');
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [quotaExceeded, setQuotaExceeded] = useState(false);
 
   const outputRef = useRef<HTMLDivElement>(null);
   const wordInputRef = useRef<HTMLInputElement>(null);
@@ -30,11 +31,23 @@ const App: React.FC = () => {
     }
   }, [outputText]);
 
+  const handleApiKeySetup = async () => {
+    try {
+      // @ts-ignore
+      await window.aistudio.openSelectKey();
+      setQuotaExceeded(false);
+      setErrorMsg(null);
+    } catch (err) {
+      console.error("Error al abrir selector de llaves:", err);
+    }
+  };
+
   const handleTranslate = async (textToTranslate: string = inputText) => {
     if (!textToTranslate.trim() || isTranslating) return;
     setIsTranslating(true);
     setProgress(5);
     setErrorMsg(null);
+    setQuotaExceeded(false);
     setOutputText('');
     
     try {
@@ -45,16 +58,19 @@ const App: React.FC = () => {
       for await (const token of stream) {
         fullText += token;
         setOutputText(fullText);
-        // Cálculo de progreso estimado: llega hasta 95% basado en la longitud procesada
-        const currentProgress = Math.min(95, 5 + (fullText.length / estimatedLength) * 90);
+        const currentProgress = Math.min(95, 5 + (fullText.length / (estimatedLength || 1)) * 90);
         setProgress(currentProgress);
       }
       setProgress(100);
-      // Pequeño retardo para que el usuario vea el 100%
       setTimeout(() => setProgress(0), 1000);
     } catch (error: any) {
-      console.error(error);
-      setErrorMsg("Error de comunicación con el Motor Wilson Largo v25.5.");
+      const errorStr = JSON.stringify(error);
+      if (errorStr.includes("429") || errorStr.includes("RESOURCE_EXHAUSTED")) {
+        setQuotaExceeded(true);
+        setErrorMsg("Cuota de API agotada. Para traducciones de gran volumen, por favor vincule una clave con facturación activa.");
+      } else {
+        setErrorMsg("Error de comunicación con el Motor Yukpa v25.5.");
+      }
       setProgress(0);
     } finally {
       setIsTranslating(false);
@@ -90,11 +106,18 @@ const App: React.FC = () => {
   const processImageOCR = async (base64: string) => {
     setIsDigitizing(true);
     setErrorMsg(null);
+    setQuotaExceeded(false);
     try {
       const text = await yukpaService.digitizeImage(base64);
       setDigitizedText(text);
-    } catch (error) {
-      setErrorMsg("Error en el procesado del texto manuscrito.");
+    } catch (error: any) {
+      const errorStr = JSON.stringify(error);
+      if (errorStr.includes("429") || errorStr.includes("RESOURCE_EXHAUSTED")) {
+        setQuotaExceeded(true);
+        setErrorMsg("Cuota agotada para digitalización. Vincule una clave de pago.");
+      } else {
+        setErrorMsg("Error en el procesado del texto manuscrito.");
+      }
     } finally {
       setIsDigitizing(false);
     }
@@ -144,9 +167,18 @@ const App: React.FC = () => {
 
       <main className="max-w-7xl mx-auto px-10 py-12 space-y-20">
         {errorMsg && (
-          <div className="bg-red-600 text-white p-8 rounded-3xl flex justify-between items-center text-xs font-black uppercase shadow-2xl">
-            <span>{errorMsg}</span>
-            <button onClick={() => setErrorMsg(null)} className="font-bold text-2xl">✕</button>
+          <div className={`p-8 rounded-3xl flex flex-col gap-6 shadow-2xl ${quotaExceeded ? 'bg-orange-600' : 'bg-red-600'} text-white`}>
+            <div className="flex justify-between items-center">
+              <span className="text-xs font-black uppercase tracking-[0.2em]">{quotaExceeded ? '⚠️ ALERTA DE CUOTA EXCEDIDA' : '⚠️ ERROR CRÍTICO'}</span>
+              <button onClick={() => { setErrorMsg(null); setQuotaExceeded(false); }} className="font-bold text-2xl hover:rotate-90 transition-transform">✕</button>
+            </div>
+            <p className="text-sm font-bold opacity-90">{errorMsg}</p>
+            {quotaExceeded && (
+              <div className="flex flex-col sm:flex-row gap-4 mt-2">
+                <button onClick={handleApiKeySetup} className="bg-white text-orange-600 px-8 py-3 rounded-2xl font-black text-[10px] uppercase tracking-widest hover:bg-slate-100 transition-colors">Vincular Proyecto de Pago</button>
+                <a href="https://ai.google.dev/gemini-api/docs/billing" target="_blank" className="bg-orange-700/50 text-white border border-white/20 px-8 py-3 rounded-2xl font-black text-[10px] uppercase tracking-widest text-center hover:bg-orange-700 transition-colors">Guía de Facturación</a>
+              </div>
+            )}
           </div>
         )}
 
@@ -166,12 +198,18 @@ const App: React.FC = () => {
             
             {/* BARRA DE PROGRESO */}
             {isTranslating && (
-              <div className="w-full bg-slate-200 dark:bg-slate-800 h-2 rounded-full overflow-hidden relative shadow-inner">
-                <div 
-                  className="h-full bg-gradient-to-r from-orange-400 to-orange-600 transition-all duration-300 ease-out" 
-                  style={{ width: `${progress}%` }}
-                >
-                  <div className="absolute inset-0 bg-white/20 animate-pulse"></div>
+              <div className="flex flex-col gap-2">
+                <div className="flex justify-between items-end px-2">
+                  <span className="text-[10px] font-black uppercase text-orange-600 tracking-widest animate-pulse">Traduciendo en curso...</span>
+                  <span className="text-[14px] font-black text-orange-600 tabular-nums">{Math.round(progress)}%</span>
+                </div>
+                <div className="w-full bg-slate-200 dark:bg-slate-800 h-3 rounded-full overflow-hidden relative shadow-inner">
+                  <div 
+                    className="h-full bg-gradient-to-r from-orange-400 to-orange-600 transition-all duration-300 ease-out" 
+                    style={{ width: `${progress}%` }}
+                  >
+                    <div className="absolute inset-0 bg-white/20 animate-pulse"></div>
+                  </div>
                 </div>
               </div>
             )}
@@ -200,7 +238,7 @@ const App: React.FC = () => {
                   </div>
                 )}
                 {outputText}
-                {!outputText && !isTranslating && <span className="opacity-5 font-normal text-6xl block mt-20 select-none uppercase tracking-tighter">Motor Wilson Largo</span>}
+                {!outputText && !isTranslating && <span className="opacity-5 font-normal text-6xl block mt-20 select-none uppercase tracking-tighter">Motor Yukpa Digital</span>}
               </div>
               {outputText && (
                 <div className="sticky bottom-0 flex flex-col gap-4 bg-white/50 backdrop-blur p-4 rounded-3xl mt-10">
@@ -217,7 +255,7 @@ const App: React.FC = () => {
             <div className="flex items-center gap-8 px-12 py-5 bg-green-600/5 rounded-3xl border border-green-600/10">
               <div className="w-4 h-4 bg-green-600 rounded-full animate-pulse shadow-[0_0_25px_green]"></div>
               <div>
-                <p className="text-[11px] font-black uppercase text-green-600 tracking-widest">Motor Wilson Largo v25.5</p>
+                <p className="text-[11px] font-black uppercase text-green-600 tracking-widest">Motor Yukpa v25.5</p>
                 <p className="text-[8px] font-bold text-slate-400 uppercase tracking-tighter">Hi-Fidelity Mirror Expansion</p>
               </div>
             </div>
@@ -233,7 +271,7 @@ const App: React.FC = () => {
             <div className="space-y-14">
               <div>
                 <h2 className="text-6xl font-black uppercase italic tracking-tighter mb-4 text-orange-600">Escáner <span className={isDarkMode ? 'text-white' : 'text-slate-900'}>Digital</span></h2>
-                <p className="text-sm font-bold text-slate-400 uppercase tracking-[0.5em] ml-2">Análisis Estructural Wilson Largo</p>
+                <p className="text-sm font-bold text-slate-400 uppercase tracking-[0.5em] ml-2">Análisis Estructural Yukpa</p>
               </div>
               
               {!isCameraActive ? (
@@ -280,7 +318,7 @@ const App: React.FC = () => {
                 {isDigitizing ? (
                   <div className="flex-1 flex flex-col items-center justify-center h-full gap-14 opacity-30">
                     <div className="w-32 h-32 border-[8px] border-orange-600 border-t-transparent rounded-full animate-spin"></div>
-                    <p className="text-[16px] font-black uppercase tracking-[0.8em]">Analizando Mapas Wilson Largo...</p>
+                    <p className="text-[16px] font-black uppercase tracking-[0.8em]">Analizando Mapas Estructurales...</p>
                   </div>
                 ) : (
                   <>
@@ -301,7 +339,7 @@ const App: React.FC = () => {
 
       <footer className="py-40 text-center opacity-30 hover:opacity-100 transition-opacity border-t border-orange-50/10 mt-20">
         <p className="font-black uppercase text-[14px] tracking-[1.5em] mb-8">Yukpa Digital v25.5 Hiper-Fidelity Pro</p>
-        <p className="text-[11px] font-bold text-slate-400">CIENCIA LINGÜÍSTICA BASADA EN WILSON LARGO © 2019-2025 | PERIJA - CESAR</p>
+        <p className="text-[11px] font-bold text-slate-400">CIENCIA LINGÜÍSTICA © 2019-2025 | PERIJA - CESAR</p>
       </footer>
     </div>
   );

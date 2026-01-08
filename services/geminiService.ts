@@ -5,6 +5,7 @@ import { Language, Dialect } from "../types";
 export class YukpaService {
   async *translateTextStream(text: string, from: Language, to: Language, dialect: Dialect): AsyncGenerator<string> {
     try {
+      // Instancia fresca para asegurar que capturamos la clave API más reciente (necesario para modelos Pro)
       const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
       
       const responseStream = await ai.models.generateContentStream({
@@ -12,9 +13,9 @@ export class YukpaService {
         contents: YUKPA_PROMPTS.translate(text, from, to, dialect),
         config: {
           systemInstruction: YUKPA_SYSTEM_INSTRUCTION,
-          temperature: 0.1, // Un poco de temperatura ayuda a la fluidez sin perder precisión
+          temperature: 0.3,
           topP: 1,
-          maxOutputTokens: 8192, // Aumentado para soportar textos muy largos
+          maxOutputTokens: 8192,
         },
       });
 
@@ -27,8 +28,8 @@ export class YukpaService {
           yield chunk.text;
         }
       }
-    } catch (error) {
-      console.error("Error crítico en YukpaService:", error);
+    } catch (error: any) {
+      console.error("Error en YukpaService:", error);
       throw error;
     }
   }
@@ -53,7 +54,7 @@ export class YukpaService {
       });
 
       return response.text?.trim() || "";
-    } catch (error) {
+    } catch (error: any) {
       console.error("Error en digitización:", error);
       throw error;
     }
